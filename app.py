@@ -1,33 +1,25 @@
 """
 app.py
-
-"ZERO UI" / TERMINAL MODE V4.
-
+"ZERO UI" / TERMINAL MODE V5.
 Features:
-    - [FIX] 429 Quota Handling (Retries).
-    - [FIX] Text Wrapping (Readable Markdown).
-    - [FIX] Salary Formatting (Currency Aware).
-    - [FIX] Eligibility (Verdict Format).
-    - Optimized structure and helper functions.
+- [FIX] Text Wrapping for Cover Letter (Readable Markdown).
+- [FIX] Salary Formatting (Currency Aware based on location).
+- [FIX] Eligibility (Structured Verdict).
+- [FIX] 429 Quota Handling (Retries).
 """
 
 import streamlit as st
 import time
 import os
-import logging
 import google.generativeai as genai
 from dotenv import load_dotenv
 from agents import ApplicationManagerAgent
-
-# Configure logging
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
 
 load_dotenv()
 
 # --- 1. CONFIG ---
 st.set_page_config(
-    page_title="agent_v4.0",
+    page_title="agent_v5.0",
     page_icon="█",
     layout="wide",
     initial_sidebar_state="collapsed"
@@ -96,23 +88,12 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # --- 3. HELPER FUNCTIONS ---
-
-def quick_generate(prompt: str, use_search: bool = False, retries: int = 3) -> str:
+def quick_generate(prompt, use_search=False, retries=3):
     """
     Helper for ad-hoc generation with RETRY LOGIC for 429 errors.
-
-    Args:
-        prompt (str): The input prompt for the model.
-        use_search (bool): Whether to use Google Search grounding.
-        retries (int): Number of times to retry on failure.
-
-    Returns:
-        str: The generated text response.
     """
     api_key = os.getenv("GOOGLE_API_KEY")
-    if not api_key:
-        return "ERROR: API_KEY_MISSING"
-    
+    if not api_key: return "ERROR: API_KEY_MISSING"
     genai.configure(api_key=api_key)
     
     # Use a model known for stability
@@ -128,8 +109,7 @@ def quick_generate(prompt: str, use_search: bool = False, retries: int = 3) -> s
                     tools = [{"google_search": {}}]
                     response = model.generate_content(prompt, tools=tools, generation_config=config)
                     return response.text
-                except Exception as e:
-                    logger.warning(f"Search tool failed, falling back to normal generation: {e}")
+                except Exception:
                     # Fallback to normal gen if search fails (common in some regions/keys)
                     response = model.generate_content(prompt, generation_config=config)
                     return response.text
@@ -137,17 +117,14 @@ def quick_generate(prompt: str, use_search: bool = False, retries: int = 3) -> s
                 response = model.generate_content(prompt, generation_config=config)
                 return response.text
         except Exception as e:
-            logger.error(f"Generation attempt {attempt + 1} failed: {e}")
             # Check for Quota Error (429)
             if "429" in str(e) and attempt < retries - 1:
-                wait_time = 2 ** (attempt + 1)
-                time.sleep(wait_time) # Exponential backoff: 2s, 4s, 8s...
+                time.sleep(2 ** (attempt + 1)) # Exponential backoff: 2s, 4s, 8s...
                 continue
             return f"EXECUTION_FAILURE: {str(e)}"
-    return "EXECUTION_FAILURE: Max retries exceeded."
 
 # --- 4. HEADER ---
-st.markdown("## // CAREER_AGENT_PRO_V4 //")
+st.markdown("## // CAREER_AGENT_PRO_V5 //")
 st.markdown("`> SYSTEM_STATUS: ONLINE`")
 st.markdown("---")
 
@@ -207,7 +184,7 @@ if run_btn:
                 # 1. Cold DM
                 cold_dm = quick_generate(f"Write a 200 char LinkedIn DM to a recruiter. Resume: {resume_text[:2000]}. Job: {target_input[:1000]}")
                 
-                # 2. Eligibility (The Blunt Version)
+                # 2. Eligibility (Structured & Blunt)
                 eligibility_prompt = f"""
                 Act as a ruthless hiring manager. Check if this candidate is eligible for this job.
                 Resume: {resume_text[:3000]}
@@ -225,11 +202,11 @@ if run_btn:
                 """
                 eligibility = quick_generate(eligibility_prompt)
                 
-                # 3. Salary (Currency Aware)
+                # 3. Salary (Currency Aware - FORCE LOCALE)
                 salary_prompt = f"""
                 Identify the location of this job.
                 Then, estimate the base salary range for this specific role title in that location.
-                IMPORTANT: Use the local currency symbol (e.g. ₹ for India, $ for US).
+                IMPORTANT: Use the local currency symbol of the job location (e.g. ₹ for India, $ for US, £ for UK).
                 Output ONLY the range and location.
                 Example: ₹18,00,000 - ₹25,00,000 (Bangalore)
                 JD: {target_input[:3000]}
@@ -257,6 +234,7 @@ if run_btn:
                 # READABLE COVER LETTER (Wrapping Fixed)
                 letter = outputs.get("cover_letter", "")
                 st.markdown("`> GENERATED_DOCUMENT:`")
+                # Using custom div class for proper wrapping
                 st.markdown(f'<div class="readable-text">{letter}</div>', unsafe_allow_html=True)
                 st.markdown("<br>", unsafe_allow_html=True)
                 st.download_button("DOWNLOAD .TXT", letter, file_name="Cover_Letter.txt")
@@ -275,5 +253,4 @@ if run_btn:
                 st.json(gap)
 
         except Exception as e:
-            logger.error(f"System failure: {e}")
             st.error(f">> SYSTEM_FAILURE: {e}")
